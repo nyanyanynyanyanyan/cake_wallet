@@ -39,7 +39,7 @@ class _SimulatorSettingsPageState extends State<SimulatorSettingsPage> {
 
   void _applyAmount() {
     final val = double.tryParse(_amountController.text.replaceAll(',', '.'));
-    if (val == null || val < 0) {
+    if (val == null || !val.isFinite || val < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a valid amount (≥ 0)')),
       );
@@ -140,6 +140,55 @@ class _SimulatorSettingsPageState extends State<SimulatorSettingsPage> {
 
             const SizedBox(height: 16),
 
+            // ── Matching history generator ────────────────────────────────
+            Card(
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Generate matching history'),
+                    subtitle: const Text(
+                      'Replaces simulated transactions with random ones that net to this balance.',
+                    ),
+                    value: store.generateMatchingHistory,
+                    onChanged: store.setGenerateMatchingHistory,
+                  ),
+                  ListTile(
+                    title: Text('Transactions · ${store.historyTransactionCount}'),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  ),
+                  Slider(
+                    value: store.historyTransactionCount.toDouble(),
+                    min: 1,
+                    max: 50,
+                    divisions: 49,
+                    label: store.historyTransactionCount.toString(),
+                    onChanged: (value) => store.updateHistoryTransactionCount(value.round()),
+                    onChangeEnd: (_) => store.applyHistoryOptions(),
+                  ),
+                  ListTile(
+                    title: Text('Spread over · ${store.historySpreadDays} days'),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  ),
+                  Slider(
+                    value: store.historySpreadDays.toDouble(),
+                    min: 1,
+                    max: 365,
+                    divisions: 364,
+                    label: '${store.historySpreadDays} days',
+                    onChanged: (value) => store.updateHistorySpreadDays(value.round()),
+                    onChangeEnd: (_) => store.applyHistoryOptions(),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Include sent transactions'),
+                    value: store.includeSentTransactions,
+                    onChanged: store.setIncludeSentTransactions,
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
             // ── Add fake transaction ───────────────────────────────────────
             Card(
               child: Padding(
@@ -168,7 +217,8 @@ class _SimulatorSettingsPageState extends State<SimulatorSettingsPage> {
                         ),
                         validator: (v) {
                           if (v == null || v.isEmpty) return 'Required';
-                          if (double.tryParse(v.replaceAll(',', '.')) == null) {
+                          final amount = double.tryParse(v.replaceAll(',', '.'));
+                          if (amount == null || !amount.isFinite || amount < 0) {
                             return 'Invalid number';
                           }
                           return null;

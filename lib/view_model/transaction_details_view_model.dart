@@ -114,6 +114,10 @@ class TxDetailRowDefinition {
 
         switch (vm.wallet.type) {
           case WalletType.monero:
+            if (vm.transactionInfo.additionalInfo['isSimulatorDemo'] == true) {
+              ret = vm.transactionInfo.to;
+              break;
+            }
             if (vm.transactionInfo.direction == TransactionDirection.incoming) {
               ret = monero!.getTransactionAddress(
                 vm.wallet,
@@ -302,8 +306,8 @@ abstract class TransactionDetailsViewModelBase with Store {
 
   String get note {
     final descriptionKey = "${transactionInfo.txHash}_${wallet.walletAddresses.primaryAddress}";
-    final description = transactionDescriptionBox.values
-      .firstWhereOrNull((val) => val.id == descriptionKey || val.id == transactionInfo.txHash,
+    final description = transactionDescriptionBox.values.firstWhereOrNull(
+      (val) => val.id == descriptionKey || val.id == transactionInfo.txHash,
     );
     return description?.transactionNote ?? "";
   }

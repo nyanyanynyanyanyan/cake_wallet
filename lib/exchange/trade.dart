@@ -113,6 +113,8 @@ class Trade {
   int? chainId;
   double? fee;
 
+  bool get isSimulatorDemo => id.startsWith('sim_');
+
   String get chainName {
     if (chainId == null) return '';
 

@@ -103,6 +103,18 @@ class HistorySection extends StatelessWidget {
                             return _historyRow(
                               onTap: () {
                                 if (transaction.additionalInfo['isSimulatorDemo'] == true) {
+                                  final page =
+                                      getIt.get<TransactionDetailsModal>(param1: transaction);
+                                  if (detailsAsPage) {
+                                    Navigator.of(context).push(CupertinoPageRoute(
+                                        builder: (context) => Material(child: page)));
+                                  } else {
+                                    showMaterialModalBottomSheet(
+                                        backgroundColor: Colors.transparent,
+                                        context: context,
+                                        builder: (context) =>
+                                            FractionallySizedBox(heightFactor: 0.9, child: page));
+                                  }
                                   return;
                                 }
 

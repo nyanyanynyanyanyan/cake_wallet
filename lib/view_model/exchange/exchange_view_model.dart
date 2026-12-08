@@ -36,6 +36,7 @@ import 'package:cake_wallet/exchange/provider/trocador_exchange_provider.dart';
 import 'package:cake_wallet/exchange/provider/whynot_exchange_provider.dart';
 import 'package:cake_wallet/exchange/provider/xoswap_exchange_provider.dart';
 import 'package:cake_wallet/exchange/trade.dart';
+import 'package:cake_wallet/exchange/trade_state.dart';
 import 'package:cake_wallet/exchange/trade_request.dart';
 import "package:cake_wallet/exchange/utils/deposit_wallet_utils.dart";
 import 'package:cake_wallet/generated/i18n.dart';
@@ -231,6 +232,14 @@ abstract class ExchangeViewModelBase extends WalletChangeListenerViewModel with 
   }
 
   Future<void> updateDepositAvailableAmount() async {
+    if (wallet.type == WalletType.monero &&
+        feesViewModel.balanceViewModel.simulatorStore.isEnabled &&
+        depositCurrency == CryptoCurrency.xmr) {
+      depositAvailableAmount = feesViewModel.balanceViewModel.simulatorStore.simulatedXmrAmount
+          .toStringAsFixed(CryptoCurrency.xmr.decimals);
+      return;
+    }
+
     if (depositCurrency == CryptoCurrency.btcln) {
       final currency = depositCurrency;
       Future.doWhile(() async {
@@ -421,7 +430,6 @@ abstract class ExchangeViewModelBase extends WalletChangeListenerViewModel with 
   @computed
   SyncStatus get status => wallet.syncStatus;
 
-
   @computed
   List<WalletContact> get walletContactsToShow => contactListViewModel.walletContacts
       .where((element) => element.type == receiveCurrency)
@@ -488,6 +496,13 @@ abstract class ExchangeViewModelBase extends WalletChangeListenerViewModel with 
 
   @computed
   String? get balanceDisplay {
+    if (wallet.type == WalletType.monero &&
+        feesViewModel.balanceViewModel.simulatorStore.isEnabled &&
+        depositCurrency == CryptoCurrency.xmr) {
+      return feesViewModel.balanceViewModel.simulatorStore.simulatedXmrAmount
+          .toStringAsFixed(CryptoCurrency.xmr.decimals);
+    }
+
     CryptoCurrency? balanceCurrency;
     if (isEVMCompatibleChain(wallet.type) ||
         wallet.type == WalletType.solana ||
@@ -1095,6 +1110,64 @@ abstract class ExchangeViewModelBase extends WalletChangeListenerViewModel with 
       return;
     }
 
+    if (wallet.type == WalletType.monero &&
+        feesViewModel.balanceViewModel.simulatorStore.isEnabled &&
+        depositCurrency == CryptoCurrency.xmr) {
+      // Simulated swaps always use the wallet's simulated funds through the
+      // regular in-app send confirmation flow.
+      isSendFromExternal = false;
+
+      var receiveAmount = receiveAmountValue;
+      if (receiveAmount.isZero) {
+        final sourcePrice = fiatConversionStore.prices[depositCurrency] ?? 0;
+        final targetPrice = fiatConversionStore.prices[receiveCurrency] ?? 0;
+        if (sourcePrice <= 0 || targetPrice <= 0) {
+          tradeState = TradeIsCreatedFailure(
+            title: S.current.trade_not_created,
+            error: S.current.none_of_selected_providers_can_exchange,
+          );
+          return;
+        }
+        final estimate = depositAmountValue.toDouble() * sourcePrice / targetPrice * 0.99;
+        receiveAmount = Money.tryParse(
+              estimate.toStringAsFixed(receiveCurrency.decimals),
+              receiveCurrency,
+            ) ??
+            Money.zero(receiveCurrency);
+      }
+
+      if (receiveAmount.isZero || receiveAddress.trim().isEmpty) {
+        tradeState = TradeIsCreatedFailure(
+          title: S.current.trade_not_created,
+          error: S.current.none_of_selected_providers_can_exchange,
+        );
+        return;
+      }
+
+      final trade = Trade(
+        id: 'sim_${DateTime.now().microsecondsSinceEpoch}',
+        amount: depositAmountValue.toString(),
+        provider: forcedProvider?.description ??
+            bestRateProvider?.description ??
+            ExchangeProviderDescription.changeNow,
+        from: depositCurrency,
+        to: receiveCurrency,
+        state: TradeState.pending,
+        receiveAmount: receiveAmount.toString(),
+        createdAt: DateTime.now(),
+        inputAddress: 'simulated-swap',
+        payoutAddress: receiveAddress,
+        toAddressExtraId: receiveAddressExtraId,
+        walletId: wallet.id,
+        fromWalletAddress: wallet.walletAddresses.address,
+        isSendAll: isSendAllEnabled,
+      );
+      tradesStore.setTrade(trade);
+      await trade.save();
+      tradeState = TradeIsCreatedSuccessfully(trade: trade);
+      return;
+    }
+
     if (isSendAllEnabled) {
       await calculateDepositAllAmount();
       final amount = double.tryParse(_depositAmount.toString());
@@ -1412,6 +1485,27 @@ abstract class ExchangeViewModelBase extends WalletChangeListenerViewModel with 
 
       changeDepositAmount(amount: amount.toString(), isCanonical: true);
     } else if (wallet.type == WalletType.monero) {
+      if (feesViewModel.balanceViewModel.simulatorStore.isEnabled &&
+          depositCurrency == CryptoCurrency.xmr) {
+        final simulatorStore = feesViewModel.balanceViewModel.simulatorStore;
+        final amount = simulatorStore.simulatedXmrAmount;
+        final amountAtomic = Money.parse(
+          amount.toStringAsFixed(CryptoCurrency.xmr.decimals),
+          CryptoCurrency.xmr,
+        ).amount.toInt();
+        final feeAtomic = wallet.calculateEstimatedFee(
+          feesViewModel.transactionPriority,
+          amountAtomic,
+        );
+        final fee = Money.fromInt(feeAtomic, CryptoCurrency.xmr).toDouble();
+        final amountAfterFee = (amount - fee).clamp(0.0, amount).toDouble();
+        changeDepositAmount(
+          amount: amountAfterFee.toStringAsFixed(CryptoCurrency.xmr.decimals),
+          isCanonical: true,
+        );
+        return;
+      }
+
       final amount = await unspentCoinsListViewModel.getSendingBalance(UnspentCoinType.any);
 
       changeDepositAmount(

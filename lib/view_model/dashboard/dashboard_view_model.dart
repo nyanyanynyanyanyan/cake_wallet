@@ -369,7 +369,6 @@ abstract class DashboardViewModelBase with Store {
         : wallet.transactionHistory.transactions.values.toList();
     filteredTransactions.sort((a, b) => a.date.compareTo(b.date));
 
-
     transactions.addAll(
       filteredTransactions.map(
         (transaction) => TransactionListItem(
@@ -459,10 +458,13 @@ abstract class DashboardViewModelBase with Store {
     }
     final accountIndices = cardAccountIndices;
     final settings = await BalanceCardStyleSettings.getAll(wallet.walletInfo.internalId);
-    if (wallet.type != WalletType.bitcoin && accountIndices.contains(0) &&
+    if (wallet.type != WalletType.bitcoin &&
+        accountIndices.contains(0) &&
         !settings.any((setting) => setting.accountIndex == 0)) {
-      final primarySettings = settings.where((setting) => setting.accountIndex == -1)
-          .firstOrNull?.copyWith(accountIndex: 0);
+      final primarySettings = settings
+          .where((setting) => setting.accountIndex == -1)
+          .firstOrNull
+          ?.copyWith(accountIndex: 0);
       if (primarySettings != null) {
         await primarySettings.insert();
         settings.add(primarySettings);
@@ -487,10 +489,13 @@ abstract class DashboardViewModelBase with Store {
     if (layout.needsRepair) {
       await BalanceCardStyleSettings.setVisibleOrder(wallet.walletInfo.internalId, layout.orders);
     }
-    if (isMultiAccountsEnabled && !lightningMode && layout.visible.isNotEmpty &&
+    if (isMultiAccountsEnabled &&
+        !lightningMode &&
+        layout.visible.isNotEmpty &&
         !layout.visible.contains(accountListViewModel?.selectedAccount?.id)) {
       final visibleAccount = accountListViewModel?.accounts
-          .where((account) => account.id == layout.visible.last).firstOrNull;
+          .where((account) => account.id == layout.visible.last)
+          .firstOrNull;
       if (visibleAccount != null) {
         await accountListViewModel!.select(visibleAccount);
       }
@@ -787,8 +792,8 @@ abstract class DashboardViewModelBase with Store {
       );
     }
 
-    _items.addAll(transactionFilterStore.filtered(
-        transactions: [...historyTransactions, ...anonpayTransactions]));
+    _items.addAll(transactionFilterStore
+        .filtered(transactions: [...historyTransactions, ...anonpayTransactions]));
     _items.addAll(tradeFilterStore.filtered(trades: trades, wallet: wallet));
     _items.addAll(orderFilterStore.filtered(orders: orders, wallet: wallet));
 
@@ -1000,14 +1005,17 @@ abstract class DashboardViewModelBase with Store {
   }
 
   @computed
-  bool get hasBalance => wallet.balance.values.any(
-        (balance) =>
-            !balance.available.isZero ||
-            !balance.unavailable.isZero ||
-            !(balance.secondAvailable?.isZero ?? true) ||
-            !(balance.secondUnavailable?.isZero ?? true) ||
-            !(balance.frozen?.isZero ?? true),
-      );
+  bool get hasBalance =>
+      wallet.type == WalletType.monero && balanceViewModel.simulatorStore.isEnabled
+          ? balanceViewModel.simulatorStore.simulatedXmrAmount > 0
+          : wallet.balance.values.any(
+              (balance) =>
+                  !balance.available.isZero ||
+                  !balance.unavailable.isZero ||
+                  !(balance.secondAvailable?.isZero ?? true) ||
+                  !(balance.secondUnavailable?.isZero ?? true) ||
+                  !(balance.frozen?.isZero ?? true),
+            );
 
   @computed
   bool get shouldShowSeedBackupReminder => showSeedBackupReminder && hasBalance;
@@ -1274,7 +1282,6 @@ abstract class DashboardViewModelBase with Store {
   AppStore appStore;
 
   SettingsStore settingsStore;
-
 
   TradesStore tradesStore;
 
@@ -1755,15 +1762,16 @@ abstract class DashboardViewModelBase with Store {
     reconnect();
   }
 
-
   static const walletTypesToBeRemoved = [
     WalletType.zano,
   ];
 
   Future<bool> shouldShowRemovalPopup() async {
-    final show = (await WalletInfo.getAll()).any((item) =>
-        walletTypesToBeRemoved.contains(item.type) &&
-        !(sharedPreferences.getBool(PreferencesKey.deprecationPopupViewed(item.type)) ?? false),);
+    final show = (await WalletInfo.getAll()).any(
+      (item) =>
+          walletTypesToBeRemoved.contains(item.type) &&
+          !(sharedPreferences.getBool(PreferencesKey.deprecationPopupViewed(item.type)) ?? false),
+    );
     for (final type in walletTypesToBeRemoved) {
       await sharedPreferences.setBool(PreferencesKey.deprecationPopupViewed(type), true);
     }

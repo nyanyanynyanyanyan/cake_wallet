@@ -77,6 +77,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 part 'send_view_model.g.dart';
 
+class _SimulatorPendingTransaction with PendingTransaction {
+  _SimulatorPendingTransaction({required this.amount, required this.fee})
+      : id = 'demo_${DateTime.now().microsecondsSinceEpoch}';
+
+  @override
+  final String id;
+
+  @override
+  final Money amount;
+
+  @override
+  final Money fee;
+
+  @override
+  String get amountFormatted => amount.toString();
+
+  @override
+  String get hex => '';
+
+  @override
+  Future<void> commit() async {}
+
+  @override
+  Future<Map<String, String>> commitUR() async => <String, String>{};
+}
+
 class SendViewModel = SendViewModelBase with _$SendViewModel;
 
 abstract class SendViewModelBase extends WalletChangeListenerViewModel with Store {
@@ -357,6 +383,11 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
 
   @computed
   String get balance {
+    if (walletType == WalletType.monero && balanceViewModel.simulatorStore.isEnabled) {
+      return balanceViewModel.simulatorStore.simulatedXmrAmount
+          .toStringAsFixed(CryptoCurrency.xmr.decimals);
+    }
+
     if (walletType == WalletType.litecoin && coinTypeToSpendFrom == UnspentCoinType.mweb) {
       return balanceViewModel.balances.values.first.secondAvailableBalance;
     } else if (walletType == WalletType.litecoin &&
@@ -396,6 +427,12 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
 
   @computed
   Future<String> get sendingBalance async {
+    // Keep the normal Monero send form aligned with the simulated balance.
+    if (walletType == WalletType.monero && balanceViewModel.simulatorStore.isEnabled) {
+      return balanceViewModel.simulatorStore.simulatedXmrAmount
+          .toStringAsFixed(CryptoCurrency.xmr.decimals);
+    }
+
     // only for electrum, monero, wownero, decred wallets atm:
     switch (wallet.type) {
       case WalletType.bitcoin:
@@ -429,11 +466,17 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
       isFiatDisabled ? '' : '$pendingTransactionFeeFiatAmount ${fiat.title}';
 
   @computed
-  bool get canSendWithoutSync => [...electrumWalletTypes, ...evmWalletTypes, WalletType.solana, WalletType.tron].contains(wallet.type);
+  bool get canSendWithoutSync => [
+        ...electrumWalletTypes,
+        ...evmWalletTypes,
+        WalletType.solana,
+        WalletType.tron
+      ].contains(wallet.type);
 
   @computed
   bool get isReadyForSend =>
-      canSendWithoutSync || wallet.syncStatus is SyncedSyncStatus ||
+      canSendWithoutSync ||
+      wallet.syncStatus is SyncedSyncStatus ||
       // If silent payments scanning, can still send payments
       (wallet.type == WalletType.bitcoin && wallet.syncStatus is SyncingSyncStatus);
 
@@ -446,7 +489,6 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
 
     return sp.hasMatch(address);
   }
-
 
   @computed
   bool get hasCoinControl =>
@@ -711,6 +753,32 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
     try {
       if (!(state is IsExecutingState)) state = IsExecutingState();
 
+      if (walletType == WalletType.monero && balanceViewModel.simulatorStore.isEnabled) {
+        var amount = Money.zero(selectedCryptoCurrency);
+        var fee = Money.zero(wallet.currency);
+        for (final output in outputs) {
+          amount += output.sendAll
+              ? ((_appStore.amountParsingProxy
+                          .tryParseCryptoString(balance, selectedCryptoCurrency) ??
+                      Money.zero(selectedCryptoCurrency)) -
+                  output.estimatedFee)
+              : output.cryptoAmountMoney;
+          fee += output.estimatedFee;
+        }
+
+        final simulatedBalance =
+            _appStore.amountParsingProxy.tryParseCryptoString(balance, selectedCryptoCurrency) ??
+                Money.zero(selectedCryptoCurrency);
+        if (amount + fee > simulatedBalance) {
+          state = FailureState(S.current.insufficient_funds_for_tx);
+          return null;
+        }
+
+        pendingTransaction = _SimulatorPendingTransaction(amount: amount, fee: fee);
+        state = ExecutedSuccessfullyState();
+        return pendingTransaction;
+      }
+
       if (wallet.isHardwareWallet) {
         if (walletType == WalletType.monero) {
           preparationTimer = Timer.periodic(Duration(seconds: 1), (timer) {
@@ -927,10 +995,11 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
 
             final fromCurrency = trade.from ?? CryptoCurrency.sol;
             final amount = Money.tryParse(
-              trade.amount.sanitized(),
-              fromCurrency,
-              strictParsing: false,
-            ) ?? Money.zero(fromCurrency);
+                  trade.amount.sanitized(),
+                  fromCurrency,
+                  strictParsing: false,
+                ) ??
+                Money.zero(fromCurrency);
 
             final prepared = await solana!.signAndPrepareJupiterSwapTransaction(
               wallet,
@@ -1094,10 +1163,42 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
   @action
   Future<void> commitTransaction(BuildContext context) async {
     if (pendingTransaction == null) {
-      throw TransactionGenerationException("Pending transaction doesn't exist. It should not be happened.");
+      throw TransactionGenerationException(
+          "Pending transaction doesn't exist. It should not be happened.");
     }
 
     try {
+      if (walletType == WalletType.monero && balanceViewModel.simulatorStore.isEnabled) {
+        state = TransactionCommitting();
+        final totalFee = pendingTransaction!.fee.toDouble();
+        final simulatedBalance = balanceViewModel.simulatorStore.simulatedXmrAmount;
+        final totalAmount = outputs.fold<double>(
+          0,
+          (sum, output) =>
+              sum +
+              (output.sendAll
+                  ? (simulatedBalance - totalFee).clamp(0.0, simulatedBalance).toDouble()
+                  : (double.tryParse(output.cryptoAmount.replaceAll(',', '.')) ?? 0)),
+        );
+        final note =
+            outputs.map((output) => output.note).where((value) => value.isNotEmpty).join('\n');
+        await balanceViewModel.simulatorStore.addTransaction(
+          amount: -totalAmount,
+          type: 'send',
+          note: note,
+          address: outputs.first.address,
+          fee: totalFee,
+        );
+        if (_currentTrade?.isSimulatorDemo == true) {
+          _currentTrade!
+            ..txId = 'simulated:${DateTime.now().toIso8601String()}'
+            ..stateRaw = TradeState.awaiting.raw;
+          await _currentTrade!.save();
+        }
+        state = TransactionCommitted();
+        return;
+      }
+
       state = wallet.isHardwareWallet && walletType == WalletType.monero
           ? IsAwaitingDeviceResponseState()
           : TransactionCommitting();
@@ -1399,7 +1500,8 @@ abstract class SendViewModelBase extends WalletChangeListenerViewModel with Stor
           // priority: priority,
         );
       default:
-        throw BadWalletTypeException('Unexpected wallet type: ${wallet.type} for send', wallet.type);
+        throw BadWalletTypeException(
+            'Unexpected wallet type: ${wallet.type} for send', wallet.type);
     }
   }
 

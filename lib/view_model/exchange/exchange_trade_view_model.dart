@@ -101,8 +101,7 @@ abstract class ExchangeTradeViewModelBase with Store {
         break;
     }
 
-
-    if (_provider != null) {
+    if (_provider != null && !trade.isSimulatorDemo) {
       _updateTrade();
       timer = Timer.periodic(Duration(seconds: 20), (_) async => _updateTrade());
     }
@@ -153,7 +152,6 @@ abstract class ExchangeTradeViewModelBase with Store {
   String get pendingTransactionFeeFiatAmountFormatted => sendViewModel.isFiatDisabled
       ? ""
       : "${sendViewModel.pendingTransactionFeeFiatAmount} ${sendViewModel.fiat.title}";
-
 
   ExchangeProvider? _provider;
 
@@ -252,7 +250,6 @@ abstract class ExchangeTradeViewModelBase with Store {
       trade.mergeFindTradeByIdResult(updatedTrade);
       await trade.save();
       tradesStore.setTrade(trade);
-
     } catch (e) {
       printV(e.toString());
     }

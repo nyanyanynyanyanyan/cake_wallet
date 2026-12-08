@@ -107,7 +107,10 @@ class BalanceViewModel = BalanceViewModelBase with _$BalanceViewModel;
 
 abstract class BalanceViewModelBase with Store {
   BalanceViewModelBase(
-      {required this.appStore, required this.settingsStore, required this.fiatConversionStore, required this.simulatorStore})
+      {required this.appStore,
+      required this.settingsStore,
+      required this.fiatConversionStore,
+      required this.simulatorStore})
       : isReversing = false,
         isShowCard = appStore.wallet?.walletInfo.isShowIntroCakePayCard ?? false,
         wallet = appStore.wallet! {
@@ -333,12 +336,22 @@ abstract class BalanceViewModelBase with Store {
           ? ''
           : _getFiatBalance(price: price, cryptoAmount: value.secondUnavailable);
 
+      final isSimulatedXmr = simulatorStore.isEnabled && key == CryptoCurrency.xmr;
+      final simulatedAmount = simulatorStore.simulatedXmrAmount;
+      final simulatedAmountText = simulatedAmount
+          .toStringAsFixed(CryptoCurrency.xmr.decimals)
+          .replaceAll(RegExp(r'0+$'), '')
+          .replaceAll(RegExp(r'\.$'), '.0');
+
       return MapEntry(
         key,
         BalanceRecord(
           raw: value,
-          availableBalance: _getFormattedCryptoAmount(value.available),
-          fiatAvailableBalanceRaw: availableFiatBalance,
+          availableBalance:
+              isSimulatedXmr ? simulatedAmountText : _getFormattedCryptoAmount(value.available),
+          fiatAvailableBalanceRaw: isSimulatedXmr
+              ? (isFiatDisabled ? '' : _buildSimulatedFiat(simulatedAmount, key))
+              : availableFiatBalance,
           additionalBalance: _getFormattedCryptoAmount(value.unavailable),
           fiatAdditionalBalanceRaw: additionalFiatBalance,
           frozenBalance: _getFormattedCryptoAmount(value.frozen),
@@ -498,7 +511,8 @@ abstract class BalanceViewModelBase with Store {
         record.asset == CryptoCurrency.xmr &&
         displayMode != BalanceDisplayMode.hiddenBalance) {
       final fakeAmount = simulatorStore.simulatedXmrAmount;
-      final fakeStr = fakeAmount.toStringAsFixed(12)
+      final fakeStr = fakeAmount
+          .toStringAsFixed(12)
           .replaceAll(RegExp(r'0+$'), '')
           .replaceAll(RegExp(r'\.$'), '.0');
 
@@ -510,9 +524,8 @@ abstract class BalanceViewModelBase with Store {
         frozenBalance: record.frozenBalance,
         secondAvailableBalance: record.secondAvailableBalance,
         secondAdditionalBalance: record.secondAdditionalBalance,
-        fiatAvailableBalanceRaw: isFiatDisabled
-            ? ''
-            : _buildSimulatedFiat(fakeAmount, record.asset),
+        fiatAvailableBalanceRaw:
+            isFiatDisabled ? '' : _buildSimulatedFiat(fakeAmount, record.asset),
         fiatAdditionalBalanceRaw: record.fiatAdditionalBalanceRaw,
         fiatFrozenBalanceRaw: record.fiatFrozenBalanceRaw,
         fiatSecondAvailableBalanceRaw: record.fiatSecondAvailableBalanceRaw,
@@ -563,11 +576,20 @@ abstract class BalanceViewModelBase with Store {
 
     double ret = 0.0;
     for (final curr in wallet.balance.keys) {
+      if (simulatorStore.isEnabled &&
+          wallet.type == WalletType.monero &&
+          curr == CryptoCurrency.xmr) {
+        ret +=
+            double.tryParse((balances[curr]?.fiatAvailableBalanceRaw ?? '').replaceAll(',', '')) ??
+                0;
+        continue;
+      }
+
       final record = wallet.balance[curr]!;
       final available = record.available - (record.secondAvailable ?? Money.zero(curr));
       final price = fiatConversionStore.prices[curr] ?? 0;
       ret += double.tryParse(calculateFiatAmount(price: price, cryptoAmount: available.toString())
-              .replaceAll(",", "")) ??
+              .replaceAll(',', '')) ??
           0;
     }
     return ret.toStringAsFixed(2).withLocalSeperator(settingsStore.languageCode);
@@ -576,7 +598,8 @@ abstract class BalanceViewModelBase with Store {
   Balance _currencyBalance(CryptoCurrency cryptoCurrency) {
     final balance = wallet.balance[cryptoCurrency];
 
-    if (balance == null) throw BadCurrencyException('No balance for ${wallet.currency}', wallet.currency);
+    if (balance == null)
+      throw BadCurrencyException('No balance for ${wallet.currency}', wallet.currency);
 
     return balance;
   }

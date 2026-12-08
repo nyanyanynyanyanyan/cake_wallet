@@ -20,10 +20,23 @@ class SimulatedTransactionInfo extends TransactionInfo {
         transaction.amount >= 0 ? TransactionDirection.incoming : TransactionDirection.outgoing;
     isPending = false;
     date = transaction.date;
-    confirmations = 10;
+    final isSimulatedNetworkSend = transaction.type == "send" && transaction.fee > 0;
+    final confirmationCount = isSimulatedNetworkSend
+        ? (DateTime.now().difference(transaction.date).inSeconds ~/ 12).clamp(0, 10).toInt()
+        : 10;
+    confirmations = confirmationCount;
+    isPending = isSimulatedNetworkSend && confirmationCount < 10;
+    to = transaction.address;
+    if (transaction.fee > 0) {
+      fee = Money.parse(
+        transaction.fee.toStringAsFixed(CryptoCurrency.xmr.decimals),
+        CryptoCurrency.xmr,
+      );
+    }
     additionalInfo = {
       'isSimulatorDemo': true,
       'demoNote': transaction.note,
+      'recipientAddress': transaction.address,
     };
   }
 }

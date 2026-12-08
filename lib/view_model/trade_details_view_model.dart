@@ -17,6 +17,7 @@ import 'package:cake_wallet/exchange/provider/trocador_exchange_provider.dart';
 import 'package:cake_wallet/exchange/provider/whynot_exchange_provider.dart';
 import 'package:cake_wallet/exchange/provider/xoswap_exchange_provider.dart';
 import 'package:cake_wallet/exchange/trade.dart';
+import 'package:cake_wallet/exchange/trade_state.dart';
 import 'package:cake_wallet/generated/i18n.dart';
 import 'package:cake_wallet/src/screens/trade_details/track_trade_list_item.dart';
 import 'package:cake_wallet/src/screens/trade_details/trade_details_list_card.dart';
@@ -88,7 +89,10 @@ abstract class TradeDetailsViewModelBase with Store {
 
     _updateItems();
 
-    if (_provider != null) {
+    if (trade.isSimulatorDemo) {
+      _updateSimulatedTrade();
+      timer = Timer.periodic(const Duration(seconds: 5), (_) => _updateSimulatedTrade());
+    } else if (_provider != null) {
       _updateTrade();
       timer = Timer.periodic(Duration(seconds: 20), (_) async => _updateTrade());
     }
@@ -154,6 +158,28 @@ abstract class TradeDetailsViewModelBase with Store {
     }
   }
 
+  Future<void> _updateSimulatedTrade() async {
+    final sentAt = DateTime.tryParse(trade.txId?.replaceFirst('simulated:', '') ?? '');
+    if (sentAt == null) return;
+
+    final elapsed = DateTime.now().difference(sentAt).inSeconds;
+    final nextState = elapsed >= 120
+        ? TradeState.complete
+        : elapsed >= 90
+            ? TradeState.sending
+            : elapsed >= 45
+                ? TradeState.exchanging
+                : elapsed >= 15
+                    ? TradeState.confirming
+                    : TradeState.awaiting;
+
+    if (trade.state == nextState) return;
+
+    trade.stateRaw = nextState.raw;
+    await trade.save();
+    _updateItems();
+  }
+
   void _updateItems() {
     final dateFormat = DateFormatter.withCurrentLocal(reverse: true);
 
@@ -196,7 +222,8 @@ abstract class TradeDetailsViewModelBase with Store {
     items.add(StandartListItem(
         title: S.current.trade_details_provider, value: trade.provider.toString()));
 
-    final trackUrl = TradeDetailsViewModelBase.getTrackUrl(trade.provider, trade);
+    final trackUrl =
+        trade.isSimulatorDemo ? null : TradeDetailsViewModelBase.getTrackUrl(trade.provider, trade);
     if (trackUrl != null) {
       items.add(TrackTradeListItem(
           title: S.current.track, value: trackUrl, onTap: () => _launchUrl(trackUrl)));
@@ -218,6 +245,7 @@ abstract class TradeDetailsViewModelBase with Store {
     }
 
     if (trade.provider == ExchangeProviderDescription.swapsXyz &&
+        !trade.isSimulatorDemo &&
         trade.txId != null &&
         trade.txId!.isNotEmpty) {
       items.add(StandartListItem(title: 'Transaction ID', value: trade.txId!));
