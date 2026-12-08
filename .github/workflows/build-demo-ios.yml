@@ -13,7 +13,7 @@ defaults:
 
 jobs:
   build-unsigned-ipa:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     permissions:
       contents: read
